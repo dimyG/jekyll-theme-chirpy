@@ -23,9 +23,10 @@ approach to software engineering.
 
 The most typical use case for such a service, is making a company's internal knowledge base accessible
 to employees and customers through a chat interface or to AI agents through an API or MCP. 
-**The project is still under development, and is currently in demo mode.**  
+The project is still under development, and is currently in demo mode. 
 
-## How the project is developed
+## Overview
+**How the project is developed**
 
 - An initial MVP [specification](https://github.com/dimyG/Loctapus/blob/master/docs/2026-10-06-initial_rag_mvp_agent_project_context.md)
   was distilled from a long conversation with GPT-6 Sol. It describes, at a high level, what
@@ -37,9 +38,7 @@ to employees and customers through a chat interface or to AI agents through an A
   [OpenRouter](https://openrouter.ai), following the
   [obra/superpowers](https://github.com/obra/superpowers) methodology.
 
-## Architecture
-
-### Services
+**Services**
 
 The system runs as 8 Docker Compose services:
 
@@ -54,12 +53,13 @@ The system runs as 8 Docker Compose services:
 | `dispatcher`             | Reads pending tasks from the outbox table and sends them to RabbitMQ |
 | `web`                    | Caddy: serves the React app and forwards `/api/` to the API          |
 
-You can find a detailed description of the architecture in the [System overview](docs/2026-10-19-system-overview.md) document.
+You can find a detailed description of the architecture with a mermaid diagram of the system and an entity relationship diagram 
+of the data schema, in the [System overview](https://github.com/dimyG/Loctapus/blob/master/docs/2026-10-19-system-overview.md) document.
 
-### Ingesting a file (background)
+**Ingesting a file**
 
-Background tasks use the **transactional outbox pattern**: a task is first saved in an
-`outbox` database table in the same transaction as the data it refers to, and the dispatcher
+Ingestion is an asynchronous background task. Background tasks use the transactional outbox pattern: A task is first saved in an
+outbox database table in the same transaction as the data it refers to, and the dispatcher
 later publishes it to RabbitMQ. This way a task is never lost, and never sent for data that
 was not saved.
 
@@ -72,42 +72,43 @@ was not saved.
 5. A worker embeds the chunks in batches, stores the embeddings, and marks the file as ready
    once all its chunks are done.
 
-### Asking a question (synchronous)
+**Asking a question**
 
+This is a synchronous operation.
 1. An LLM router decides how to answer:
-   - **direct** - use only the chat history,
-   - **reuse** - use the history plus previously retrieved chunks,
-   - **retrieve** - run a new search.
+   - direct - use only the chat history,
+   - reuse - use the history plus previously retrieved chunks,
+   - retrieve - run a new search.
 2. Retrieval embeds the question and searches in two ways: vector search (cosine similarity
    over the chunk embeddings) and full-text search. The two result lists are merged with
    reciprocal rank fusion, and a diverse subset of chunks is selected.
 3. The LLM writes the answer from those chunks and cites them.
-4. The question and the answer are saved, in order, in the user's conversation.
+4. The question and the answer are stored in order under a conversation entity.
 
-### Tech stack
+**Tech stack**
 
-- **Backend:** Python, FastAPI, SQLAlchemy, Celery, RabbitMQ
-- **Front end:** React with Vite
-- **Database:** PostgreSQL with pgvector
-- **Extensibility:** the parser, reranker and LLM providers sit behind generic interfaces, so
+- Backend: Python, FastAPI, SQLAlchemy, Celery, RabbitMQ
+- Front end: React with Vite
+- Database: PostgreSQL with pgvector
+- Extensibility: the parser, reranker and LLM providers sit behind generic interfaces, so 
   a provider can be swapped without touching the rest of the code. Chunking is a basic
   structure-aware algorithm that can be replaced with a more advanced one.
 
-## Deployment
+**Deployment**
 
-The application (which is still a demo), runs on a single Hetzner VPS. This keeps costs low and the setup 
+The application is still in demo mode so it runs on a single Hetzner VPS. This keeps costs low and the setup 
 easy to maintain. Development and production share the same base compose
-file, and production adds a server-specific override. Every push to `master` triggers a GitHub Actions
-workflow that updates the live app. Setup, secrets and teardown are described in
-[deploy/hetzner/README.md](https://github.com/dimyG/Loctapus/blob/master/deploy/hetzner/README.md).
+file, and production adds a server-specific override. Every push to master triggers a GitHub Actions
+workflow that updates the deployed app. 
 
-## About agentic engineering
-### A structured approach
+## Some thoughts on agentic engineering
+**A structured approach**
+
 I follow the [obra/superpowers](https://github.com/obra/superpowers) methodology, a structured approach to AI-assisted software development that 
 emphasizes planning, small tasks, testing, and verification. 
 Instead of asking an AI agent to implement an entire feature at once, the process starts by discussing requirements 
 and agreeing on a specification which is later transformed to a detailed plan. The plan is broken down into small, independently testable tasks, 
-each with a clear objective and acceptance criteria.
+each with a clear objective and acceptance criteria. 
 
 Each task follows test-driven development: write a failing test, implement the minimum code needed to pass it, 
 and verify the result before moving on. Tasks can be handled by separate AI subagents, with additional code reviews.
@@ -119,14 +120,21 @@ To keep costs low, I use the strongest model (Opus 5.5 in my case) only for thre
 Specification and plan creation and for the final fresh-context review. 
 The actual implementation is done by weaker and cheaper models like GLM 5.3 and its flash variant.
 
-### Human oversight
+> Note: The workflow is not deterministic so its orderly execution depends on the agents following the skills' instructions.
+> This means that in large contexts some instructions may be lost and the agents may deviate from the intended workflow.
+> When the context becomes large, say more than 300k-400k tokens, I explicitly invoke a compaction to avoid losing 
+> important instructions and keeping the models in their "smart" zone.
+
+**Human oversight**
+
 My role on this project, is to provide direction and taste, make critical decisions, and ensure that the final 
 product meets the desired quality and functionality. I still use an IDE (Pycharm) to have an oversight of the codebase,
 inspect diffs and occasionally make small edits to the code.
 
-One example of where my own architectural reasoning was needed, was related to the performance of the /answer endpoint 
+An example where my own architectural reasoning was needed, was related to the performance of the /answer endpoint 
 which handles user questions through the web interface creating an LLM answer cited to retrieved document chunks. 
-Initially, the entire operation was synchronous. Each request loaded the conversation history, made an LLM routing call to determine how to handle the question, retrieved relevant knowledge, made another LLM call to generate the answer, saved the conversation turn, and returned the response.
+Initially, the entire operation was synchronous. Each request loaded the conversation history, made an LLM routing 
+call to determine how to handle the question, retrieved relevant knowledge, made another LLM call to generate the answer, saved the conversation turn, and returned the response.
 
 The problem was that a single request occupied a server thread throughout its execution, even while waiting for external LLM providers to respond. With FastAPI's default thread pool limit of 40 tokens per process, and assuming an average response time of five seconds, this could limit throughput to roughly eight answers per second per process, even though most of that time was spent waiting on network I/O rather than performing actual computation.
 
@@ -143,7 +151,7 @@ Alternatively you could instruct a strong model to inspect parts of the existing
 most critical performance bottlenecks of the app. The latest state-of-the-art models would probably be able to detect
 such issues on their own.
 
-### Some of my initial conclusions
+**Some of my initial conclusions**
 - Agentic software engineering is definitely the way software will be developed from now on. It's been months since I last wrote code by hand, and I don't expect to go back to it.
 - Humans are still necessary, primarily for direction, critical decisions and taste.
 - At the end of the day the most important thing is owning what you build.
